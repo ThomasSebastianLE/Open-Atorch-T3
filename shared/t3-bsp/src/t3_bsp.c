@@ -3,6 +3,9 @@
 #include "gpio.h"
 #include "gpadc.h"
 #include "asm/power/power_gate.h"
+#include "tzflash_api.h"
+#include "audio_config.h"
+#include "asm/audio_adc.h"
 #include <math.h>
 
 #include "t3_board.h"
@@ -10,6 +13,7 @@
 
 extern void go_mask_usb_updata(void);
 extern int lcd_drv_backlight_ctrl(u8 percent);
+extern u32 timer_get_ms(void);
 
 static t3_sensor_inventory_t g_inventory;
 static u8 g_bsp_initialized = 0;
@@ -224,7 +228,7 @@ void t3_bsp_get_touch(s16 *x, s16 *y, u8 *pressed)
 {
     u8 do_read = g_tp_irq_pending || (gpio_read(T3_TP_INT_IO) == 0);
     u32 now_ms = timer_get_ms();
-    if (!do_read && g_tp_pressed && (now_ms - g_tp_last_irq_ms > 150U)) {
+    if (!do_read && g_tp_pressed && (now_ms - g_tp_last_irq_ms > 60U)) {
         do_read = 1;
     }
 
@@ -250,7 +254,7 @@ void t3_bsp_get_touch(s16 *x, s16 *y, u8 *pressed)
             } else {
                 g_tp_pressed = 0U;
             }
-        } else if (g_tp_pressed && (now_ms - g_tp_last_irq_ms > 150U)) {
+        } else if (g_tp_pressed && (now_ms - g_tp_last_irq_ms > 60U)) {
             g_tp_pressed = 0U;
         }
     }
@@ -865,5 +869,305 @@ __attribute__((weak))
 u8 get_tws_sibling_bat_persent(void)
 {
     return 0xFF;
+}
+
+/* --- OEM FlashDB Factory Calibration Reader (0x1F4000..0x1FE000, read-only) --- */
+
+static float read_f32_le(const u8 *p)
+{
+    u32 u = (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+    float f = 1.0f;
+    memcpy(&f, &u, sizeof(f));
+    return f;
+}
+
+int t3_bsp_read_oem_cal(float *v_gain, float *i_gain, float *i_zero_a)
+{
+    static u8 s_fdb_buf[288];
+    static const u8 key_cal[12] = {'5','5','0','c','0','0','0','0','0','0','0','1'};
+    int found = 0;
+    float best_v = 1.0f, best_i = 1.0f, best_z = 0.0f;
+
+    for (u32 off = 0x1F4000U; off < 0x1FE000U; off += 208U) {
+        u32 rem = 0x1FE000U - off;
+        u32 rlen = (rem < sizeof(s_fdb_buf)) ? rem : (u32)sizeof(s_fdb_buf);
+        if (rlen < 80U) {
+            break;
+        }
+        if (tzflash_read(s_fdb_buf, rlen, off) != 0) {
+            /* Note: tzflash_read returns 0 or bytes read depending on driver; accept >= 0 */
+        }
+        for (u32 pos = 0; pos + 80U <= rlen; pos++) {
+            if (s_fdb_buf[pos] != 'K' || s_fdb_buf[pos + 1] != 'V' ||
+                s_fdb_buf[pos + 2] != '0' || s_fdb_buf[pos + 3] != '0') {
+                continue;
+            }
+            if (memcmp(&s_fdb_buf[pos + 20], key_cal, sizeof(key_cal)) != 0) {
+                continue;
+            }
+            u32 val_len = (u32)s_fdb_buf[pos + 16] | ((u32)s_fdb_buf[pos + 17] << 8) |
+                          ((u32)s_fdb_buf[pos + 18] << 16) | ((u32)s_fdb_buf[pos + 19] << 24);
+            if (val_len != 48U) {
+                continue;
+            }
+            float vg = read_f32_le(&s_fdb_buf[pos + 32]);
+            float ig = read_f32_le(&s_fdb_buf[pos + 36]);
+            float iz = read_f32_le(&s_fdb_buf[pos + 40]);
+            if (vg >= 0.85f && vg <= 1.15f && ig >= 0.85f && ig <= 1.15f &&
+                iz >= -0.25f && iz <= 0.25f) {
+                best_v = vg;
+                best_i = ig;
+                best_z = iz;
+                found = 1;
+            }
+        }
+    }
+
+    if (!found) {
+        return -1;
+    }
+    if (v_gain) *v_gain = best_v;
+    if (i_gain) *i_gain = best_i;
+    if (i_zero_a) *i_zero_a = best_z;
+    return 0;
+}
+
+/* --- On-Demand Internal Audio ADC (dB Meter & 16-Band Spectrum) --- */
+
+extern struct audio_adc_hdl adc_hdl;
+extern const struct adc_platform_cfg adc_platform_cfg_table[AUDIO_ADC_MAX_NUM];
+
+#define T3_MIC_IRQ_POINTS 256
+#define T3_MIC_BUF_NUM    2
+#define T3_SPEC_N         64
+
+static u8  s_mic_running = 0;
+static struct adc_mic_ch s_t3_mic_ch;
+static struct audio_adc_output_hdl s_t3_mic_out;
+static s16 s_mic_snap[T3_SPEC_N];
+static volatile u8 s_mic_snap_seq = 0;
+static u8  s_mic_last_seq = 0;
+static u8  s_mic_last_db = 35;
+static u8  s_mic_last_bands[16] = {0};
+
+static void t3_mic_output_cb(void *priv, s16 *data, int len)
+{
+    (void)priv;
+    if (!data || len <= 0 || !s_mic_running) {
+        return;
+    }
+    int is_32 = adc_hdl.bit_width ? 1 : 0;
+    int total = is_32 ? (len / 4) : (len / 2);
+    int ch_num = (adc_hdl.channel_num >= 1 && adc_hdl.channel_num <= 4) ? adc_hdl.channel_num : 1;
+    int frames = total / ch_num;
+    if (frames <= 0) {
+        return;
+    }
+    int step = (frames >= T3_SPEC_N) ? (frames / T3_SPEC_N) : 1;
+    const s32 *p32 = (const s32 *)data;
+    for (int i = 0; i < T3_SPEC_N; i++) {
+        int idx = (i * step) % frames;
+        int raw_idx = idx * ch_num;
+        s_mic_snap[i] = is_32 ? (s16)(p32[raw_idx] >> 16) : data[raw_idx];
+    }
+    s_mic_snap_seq++;
+}
+
+int t3_bsp_audio_start(void)
+{
+    if (s_mic_running) {
+        return 0;
+    }
+    s16 *dma_buf = (s16 *)zalloc(T3_MIC_BUF_NUM * T3_MIC_IRQ_POINTS * 4);
+    if (!dma_buf) {
+        return -1;
+    }
+    memset(&s_t3_mic_ch, 0, sizeof(s_t3_mic_ch));
+    memset(&s_t3_mic_out, 0, sizeof(s_t3_mic_out));
+
+    audio_adc_mic_set_sample_rate(&s_t3_mic_ch, 16000);
+    struct mic_open_param mic_param[3];
+    memset(mic_param, 0, sizeof(mic_param));
+    audio_adc_param_fill(&mic_param[0], (struct adc_platform_cfg *)&adc_platform_cfg_table[0]);
+    if (audio_adc_mic_open(&s_t3_mic_ch, AUDIO_ADC_MIC_0, &adc_hdl, &mic_param[0]) != 0) {
+        free(dma_buf);
+        return -1;
+    }
+    audio_adc_mic_set_gain(&s_t3_mic_ch, AUDIO_ADC_MIC_0, 10);
+    audio_adc_mic_set_buffs(&s_t3_mic_ch, dma_buf, T3_MIC_IRQ_POINTS * 2, T3_MIC_BUF_NUM);
+
+    s_t3_mic_out.handler = t3_mic_output_cb;
+    audio_adc_add_output_handler(&adc_hdl, &s_t3_mic_out);
+    s_mic_running = 1;
+    audio_adc_mic_start(&s_t3_mic_ch);
+    return 0;
+}
+
+void t3_bsp_audio_stop(void)
+{
+    if (!s_mic_running) {
+        return;
+    }
+    s_mic_running = 0;
+    audio_adc_del_output_handler(&adc_hdl, &s_t3_mic_out);
+    audio_adc_mic_close(&s_t3_mic_ch); /* automatically frees dma_buf */
+}
+
+int t3_bsp_audio_get_levels(u8 *out_db, u8 bands16[16])
+{
+    if (!s_mic_running) {
+        if (out_db) *out_db = 0;
+        if (bands16) memset(bands16, 0, 16);
+        return -1;
+    }
+    u8 cur_seq = s_mic_snap_seq;
+    if (cur_seq != s_mic_last_seq) {
+        static s16 x[T3_SPEC_N];
+        memcpy(x, s_mic_snap, sizeof(x));
+        s_mic_last_seq = cur_seq;
+
+        s32 mean = 0;
+        for (int i = 0; i < T3_SPEC_N; i++) {
+            mean += x[i];
+        }
+        mean /= T3_SPEC_N;
+
+        u64 sum_sq = 0;
+        for (int i = 0; i < T3_SPEC_N; i++) {
+            s32 v = (s32)x[i] - mean;
+            x[i] = (s16)v;
+            sum_sq += (u64)(v * v);
+        }
+        float rms = sqrtf((float)sum_sq / (float)T3_SPEC_N);
+        int db = 32;
+        if (rms >= 1.5f) {
+            db = (int)(20.0f * log10f(rms) + 14.0f);
+        }
+        if (db < 30) db = 30;
+        if (db > 105) db = 105;
+        s_mic_last_db = (u8)((s_mic_last_db * 2 + db) / 3);
+
+        /* 16 real DFT bins across bins 1..31 (250 Hz .. ~7.7 kHz @ 16 kHz / 64) */
+        const float two_pi_n = 6.2831853f / (float)T3_SPEC_N;
+        for (int b = 0; b < 16; b++) {
+            int k = 1 + b * 2;
+            float re = 0.0f, im = 0.0f;
+            float w = two_pi_n * (float)k;
+            for (int n = 0; n < T3_SPEC_N; n++) {
+                float a = w * (float)n;
+                float s = (float)x[n];
+                re += s * cosf(a);
+                im -= s * sinf(a);
+            }
+            float mag = sqrtf(re * re + im * im) / (float)(T3_SPEC_N / 2);
+            int pct = (mag >= 4.0f) ? (int)(32.0f * log10f(mag) - 18.0f) : 2;
+            if (pct < 2) pct = 2;
+            if (pct > 100) pct = 100;
+            s_mic_last_bands[b] = (u8)((s_mic_last_bands[b] + pct * 2) / 3);
+        }
+    }
+    if (out_db) *out_db = s_mic_last_db;
+    if (bands16) memcpy(bands16, s_mic_last_bands, 16);
+    return 0;
+}
+
+_Static_assert(sizeof(t3_usb_dbg_t) == T3_DBG_SIZE, "t3_usb_dbg_t size");
+
+static inline volatile t3_usb_dbg_t *t3_dbg_ptr(void)
+{
+    return (volatile t3_usb_dbg_t *)T3_DBG_ADDR;
+}
+
+static inline void t3_dbg_zero_hdr(volatile t3_usb_dbg_t *d)
+{
+    volatile u32 *p = (volatile u32 *)d;
+    for (u32 i = 0; i < 8U; i++) {
+        p[i] = 0U;
+    }
+}
+
+void t3_usb_dbg_put_log(char a)
+{
+    volatile t3_usb_dbg_t *d = t3_dbg_ptr();
+    if (d->magic != T3_DBG_MAGIC) {
+        t3_dbg_zero_hdr(d);
+        d->magic = T3_DBG_MAGIC;
+    }
+    if (d->crash_magic == T3_DBG_CRASH_MAGIC) {
+        return;
+    }
+    u16 pos = (u16)(d->log_head % T3_DBG_LOG_CAP);
+    d->log[pos] = a;
+    d->log_head++;
+    if (d->log_len < T3_DBG_LOG_CAP) {
+        d->log_len++;
+    }
+}
+
+AT(.volatile_ram_code)
+void t3_usb_dbg_put_excpt(char a)
+{
+    volatile t3_usb_dbg_t *d = t3_dbg_ptr();
+    if (d->magic != T3_DBG_MAGIC) {
+        t3_dbg_zero_hdr(d);
+        d->magic = T3_DBG_MAGIC;
+    }
+    if (d->crash_magic != T3_DBG_CRASH_MAGIC) {
+        d->crash_magic = T3_DBG_CRASH_MAGIC;
+        d->excpt_len = 0;
+        d->flags &= (u16)~2U;
+    }
+    if (d->excpt_len < T3_DBG_EXCPT_CAP) {
+        d->excpt[d->excpt_len++] = a;
+    } else {
+        d->flags |= 2U;
+    }
+}
+
+int t3_usb_dbg_has_crash(void)
+{
+    volatile t3_usb_dbg_t *d = t3_dbg_ptr();
+    return (d->magic == T3_DBG_MAGIC && d->crash_magic == T3_DBG_CRASH_MAGIC) ? 1 : 0;
+}
+
+void t3_usb_dbg_boot_start(int safe_mode)
+{
+    volatile t3_usb_dbg_t *d = t3_dbg_ptr();
+    if (d->magic != T3_DBG_MAGIC) {
+        t3_dbg_zero_hdr(d);
+        d->magic = T3_DBG_MAGIC;
+    }
+    d->boot_count++;
+    if (safe_mode) {
+        d->flags |= 1U;
+    } else {
+        d->flags &= (u16)~1U;
+        d->stage = 0;
+    }
+}
+
+void t3_usb_dbg_set_stage(u8 stage, u8 sub, u16 progress)
+{
+    volatile t3_usb_dbg_t *d = t3_dbg_ptr();
+    if (d->magic == T3_DBG_MAGIC && d->crash_magic != T3_DBG_CRASH_MAGIC) {
+        d->stage = ((u32)stage << 24) | ((u32)sub << 16) | (u32)progress;
+    }
+}
+
+u8 *t3_usb_dbg_chunk_ptr(u8 chunk)
+{
+    return (u8 *)(T3_DBG_ADDR + ((u32)(chunk & 0x1FU) * 64U));
+}
+
+void t3_usb_dbg_clear(void)
+{
+    volatile t3_usb_dbg_t *d = t3_dbg_ptr();
+    d->crash_magic = 0;
+    d->log_head = 0;
+    d->log_len = 0;
+    d->excpt_len = 0;
+    d->flags = 0;
+    d->stage = 0;
+    d->magic = T3_DBG_MAGIC;
 }
 

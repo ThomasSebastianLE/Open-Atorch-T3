@@ -100,6 +100,12 @@ def open_iap_device() -> usb.core.Device:
     if cfg is None:
         dev.set_configuration()
     usb.util.claim_interface(dev, 0)
+    # JieLi custom_hid.c only enables EP 0x82 TX (cfg_done = 1) upon USB_REQ_SET_IDLE!
+    # Windows WinUSB/libusbK do not send SET_IDLE automatically (unlike hidusb.sys).
+    try:
+        dev.ctrl_transfer(0x21, 0x0A, 0x0000, 0x0000, None, timeout=1000)
+    except usb.core.USBError:
+        pass
     # Drain any stale input reports
     while True:
         try:

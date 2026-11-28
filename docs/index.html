@@ -487,7 +487,7 @@
         <div class="card">
           <h3>Sensors &amp; Wireless</h3>
           <p><code>SC7A20</code> (3-axis accelerometer), <code>ENS220</code> or <code>BMP280</code> (barometer),
-            vibration motor (<code>IO_MT_PG</code>), BLE 5.4 + WebBLE.</p>
+            internal mic ADC (16-band audio spectrum), <code>IO_MT_PG</code> motor, BLE 5.4 + WebBLE.</p>
         </div>
       </div>
     </section>
@@ -529,9 +529,9 @@
             <tr data-cat="bsp" data-tested="yes">
               <td><strong>CST816D Touchscreen</strong><br><code>I2C0</code> (<code>PA05/PA06</code>),
                 <code>INT=PB08</code></td>
-              <td><code>PB08</code> falling-edge IRQ driver &amp; disabled SDK <code>cst816d_upgrade()</code> flash-overwrite protection.</td>
-              <td><span class="pill warn">Retest pending</span></td>
-              <td>ThomasSebastianLE (IRQ driver verified; retest on untouched panel pending)</td>
+              <td>25 ms swipe, tap, long-press &amp; header/setup navigation over <code>PB08</code> IRQ; SDK <code>cst816d_upgrade()</code> disabled.</td>
+              <td><span class="pill ok">Working</span></td>
+              <td>ThomasSebastianLE (<code>addr=0x15 chip=0xb6</code>)</td>
             </tr>
             <tr data-cat="bsp" data-tested="yes">
               <td><strong>INA226 Voltage / Current Sensor</strong><br><code>I2C1</code> (<code>0x40</code>)</td>
@@ -557,71 +557,85 @@
               <td><span class="pill info">Should work</span></td>
               <td>Untested (testers with BMP280 board wanted)</td>
             </tr>
-            <tr data-cat="bsp" data-tested="no">
+            <tr data-cat="bsp" data-tested="yes">
               <td><strong>Vibration Motor (Haptics)</strong><br><code>IO_MT_PG</code> (10 kHz MCPWM)</td>
-              <td>Haptic pulses on touch, alerts, and button press (increased to 200 ms / 100%).</td>
-              <td><span class="pill warn">Retest pending</span></td>
-              <td>ThomasSebastianLE (80 ms/65% was too weak; 200 ms built, retest pending)</td>
+              <td>Haptic pulses on touch gestures, alarms, and button press.</td>
+              <td><span class="pill ok">Working</span></td>
+              <td>ThomasSebastianLE</td>
             </tr>
-            <tr data-cat="bsp" data-tested="no">
+            <tr data-cat="bsp" data-tested="yes">
               <td><strong>NTC Temperature &amp; USB D+/D-</strong><br><code>PB00</code>, <code>PC02/PC03</code> GPADC
               </td>
               <td>Board temperature (-35..+131 °C) and <code>D+</code>/<code>D-</code> voltages for fast-charge
                 detection.</td>
-              <td><span class="pill info">Should work</span></td>
-              <td>Not yet tested in <code>t3-meter-fw</code></td>
-            </tr>
-            <tr data-cat="bsp" data-tested="yes">
-              <td><strong>Physical Buttons</strong><br><code>PB07</code> (Right) &amp; <code>PA11</code> (Left)</td>
-              <td>Dual-button navigation (short/long press) plus <code>SC7A20</code> tilt navigation.</td>
               <td><span class="pill ok">Working</span></td>
               <td>ThomasSebastianLE</td>
             </tr>
-            <tr data-cat="meter" data-tested="no">
-              <td><strong>MTR Tab (Live Meter)</strong><br><code>IN/OUT mAh</code>, <code>3.7V</code> cell capacity,
-                <code>BANK A/B/C</code>, Big-Numbers</td>
-              <td>Main view with separate charge/discharge counters, peak values, and 3 persistent banks.</td>
-              <td><span class="pill info">Implemented</span></td>
-              <td>Field test pending</td>
+            <tr data-cat="bsp" data-tested="yes">
+              <td><strong>Internal Audio ADC</strong><br>16 kHz Mic + 16-Band DFT</td>
+              <td>Feeds the live SPL dB readout and 250 Hz–7.7 kHz spectrum analyzer.</td>
+              <td><span class="pill ok">Working</span></td>
+              <td>ThomasSebastianLE</td>
             </tr>
-            <tr data-cat="meter" data-tested="no">
-              <td><strong>CRV Tab (Real-Time Curve)</strong><br><code>lv_chart</code>, Brownout Counter</td>
-              <td>Live voltage &amp; current chart, <code>Vmin/Vmax</code>, <code>Ipeak</code>, brownout detection (&lt;
-                4.50 V).</td>
-              <td><span class="pill info">Implemented</span></td>
-              <td>Field test pending</td>
+            <tr data-cat="bsp" data-tested="yes">
+              <td><strong>Physical Buttons</strong><br><code>PB07</code> (Right) &amp; <code>PA11</code> (Left)</td>
+              <td>Dual-button navigation (short/long/chord press) alongside full touch &amp; tilt controls.</td>
+              <td><span class="pill ok">Working</span></td>
+              <td>ThomasSebastianLE</td>
             </tr>
-            <tr data-cat="meter" data-tested="no">
-              <td><strong>RPL Tab (AC Ripple Oscilloscope)</strong><br><code>PA10</code> GPADC + 256-pt FFT</td>
-              <td>Ripple amplitude (<code>Vpp</code>), dominant switching frequency, and PSU quality rating.</td>
-              <td><span class="pill info">Implemented</span></td>
-              <td>Field test pending</td>
+            <tr data-cat="meter" data-tested="yes">
+              <td><strong>LIVE &amp; BIG Pages</strong><br>44 px Font, <code>BANK A/B/C</code>, Cell Capacity</td>
+              <td>3-decimal V/A/W + bidirectional mAh/Wh counters, configurable battery cell calculator, and high-contrast 44 px readout.</td>
+              <td><span class="pill ok">Working</span></td>
+              <td>ThomasSebastianLE</td>
             </tr>
-            <tr data-cat="meter" data-tested="no">
-              <td><strong>CBL Tab (Cable &amp; Droop Test)</strong><br>2-step measurement</td>
-              <td>Calculates <code>R_cable</code> (mΩ) and voltage droop (<code>mV</code> / <code>%</code>) under load.
-              </td>
-              <td><span class="pill info">Implemented</span></td>
-              <td>Field test pending</td>
+            <tr data-cat="meter" data-tested="yes">
+              <td><strong>RING Page (Power Gauge)</strong><br><code>20..240 W</code> Circular Arc</td>
+              <td>Live wattage gauge with color thresholds plus V/A and total mAh/Wh summary.</td>
+              <td><span class="pill ok">Working</span></td>
+              <td>ThomasSebastianLE</td>
             </tr>
-            <tr data-cat="meter" data-tested="no">
-              <td><strong>SNS Tab (Fast-Charge Monitor, Baro, Level)</strong></td>
-              <td>Passive protocol detection (USB, DCP, Apple, AFC/FCP, QC, PD) + <code>SC7A20</code>/barometer.</td>
-              <td><span class="pill info">Implemented</span></td>
-              <td>Field test pending</td>
+            <tr data-cat="meter" data-tested="yes">
+              <td><strong>SCOPE Page (AC Ripple Oscilloscope)</strong><br><code>PA10</code> GPADC + 256-pt FFT</td>
+              <td>Ripple amplitude (<code>Vpp</code>), <code>AUTO/20/50/100 mV/div</code>, <code>HOLD</code>, frequency, and PSU quality badge.</td>
+              <td><span class="pill ok">Working</span></td>
+              <td>ThomasSebastianLE</td>
             </tr>
-            <tr data-cat="meter" data-tested="no">
-              <td><strong>SET Tab &amp; VM Persistence</strong><br><code>syscfg_write</code></td>
-              <td>Brightness, haptics, auto-rotation, BLE beacon, alerts, gain calibration, <code>ZERO I</code>,
-                <code>SAVE VM</code>, <code>UBOOT</code>.</td>
-              <td><span class="pill info">Implemented</span></td>
-              <td>Field test pending</td>
+            <tr data-cat="meter" data-tested="yes">
+              <td><strong>CURVE Page (Dual-Trace Chart)</strong><br><code>V/A</code> &amp; <code>D+/D-</code>, Brownout Counter</td>
+              <td>30s/2m/10m history plot with <code>Vmin..Vmax</code>, <code>Ipeak</code>, and brownout count (<code>Drp</code>).</td>
+              <td><span class="pill ok">Working</span></td>
+              <td>ThomasSebastianLE</td>
             </tr>
-            <tr data-cat="meter" data-tested="no">
-              <td><strong>Alerts &amp; 10-Min Blackbox</strong></td>
-              <td>Warning banner + haptics on charge-end, &gt;21 V, &gt;5 A, &gt;60 °C; 60-entry RAM ring buffer.</td>
-              <td><span class="pill info">Implemented</span></td>
-              <td>Field test pending</td>
+            <tr data-cat="meter" data-tested="yes">
+              <td><strong>CABLE Page (Cable &amp; Droop Test)</strong><br><code>0.3m..3.0m</code> Length Thresholds</td>
+              <td>2-step measurement of <code>R_cable</code> (mΩ), droop (<code>mV</code> / <code>%</code>), and quality rating.</td>
+              <td><span class="pill ok">Working</span></td>
+              <td>ThomasSebastianLE</td>
+            </tr>
+            <tr data-cat="meter" data-tested="yes">
+              <td><strong>ENV Page (Fast-Charge, Baro, Level)</strong></td>
+              <td>Passive protocol monitor (USB, DCP, Apple, AFC/FCP, QC, PD) + barometer altitude zero &amp; <code>SC7A20</code> bubble level.</td>
+              <td><span class="pill ok">Working</span></td>
+              <td>ThomasSebastianLE</td>
+            </tr>
+            <tr data-cat="meter" data-tested="yes">
+              <td><strong>AUDIO Page (dB Meter &amp; Spectrum)</strong><br>16 Bands + Peak-Hold Caps</td>
+              <td>Live SPL dB rating and 16-band DFT spectrum with toggleable peak-hold markers.</td>
+              <td><span class="pill ok">Working</span></td>
+              <td>ThomasSebastianLE</td>
+            </tr>
+            <tr data-cat="meter" data-tested="yes">
+              <td><strong>SETUP Page, OEM Cal &amp; VM Persistence</strong><br><code>syscfg_write</code></td>
+              <td>12 scrollable/tappable settings including Screen-Off, Battery Calc, <code>Zero Current</code>, <code>Load OEM Cal</code>, and <code>USB UBOOT</code>.</td>
+              <td><span class="pill ok">Working</span></td>
+              <td>ThomasSebastianLE</td>
+            </tr>
+            <tr data-cat="tools" data-tested="yes">
+              <td><strong>USB Live-Log &amp; Crash Debugger</strong><br><code>scripts/usb_log.py</code></td>
+              <td>2 KB persistent RAM ring buffer (<code>0x00136600</code>) for live <code>printf()</code> and auto-symbolized crash dumps over USB EP0.</td>
+              <td><span class="pill ok">Working</span></td>
+              <td>ThomasSebastianLE</td>
             </tr>
             <tr data-cat="tools" data-tested="yes">
               <td><strong>BLE Beacon, GATT &amp; WebBLE App</strong><br><code>T3_MTR</code>, <code>0xFFE0/1/2</code>,

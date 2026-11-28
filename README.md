@@ -28,7 +28,8 @@ This repository contains the hardware/firmware documentation of the **ATORCH / J
   * [`scripts/build.ps1`](scripts/build.ps1) — Build via Docker container (`-Project`, `-Clean`, `-Jobs`, `-MakeArgs`)
   * [`scripts/pack_t3_slot.py`](scripts/pack_t3_slot.py) — Packs `app.bin` + OEM resource `SDFILE` (`0xd320` B) into the scrambled `0x5000` slot (`--self-test`)
   * [`scripts/flash-slot.ps1`](scripts/flash-slot.ps1) — Flashes a packed `0x5000` slot via `tools/jl-uboot-tool/jluboottool.py --chip br35` with readback verification
-  * [`scripts/atorch_iap_flash.py`](scripts/atorch_iap_flash.py) — Python flasher for the built-in USB-HID IAP bootloader (`VID=0x0483`, `PID=0x5750`, `libusbk`)
+  * [`scripts/atorch_iap_flash.py`](scripts/atorch_iap_flash.py) — Python flasher for the built-in USB-HID IAP bootloader (`VID=0x0483`, `PID=0x5750`, sends HID `SET_IDLE` for `WinUSB`/`libusbK` compatibility)
+  * [`scripts/usb_log.py`](scripts/usb_log.py) — Reads live `printf()` logs and persistent exception crash dumps from `0x00136600` over USB EP0 (`--follow`, `--clear`) with automatic `symbol_tbl.txt` address resolution
   * [`scripts/shell.ps1`](scripts/shell.ps1) — Interactive Linux shell inside the container
 
 ---
@@ -77,8 +78,8 @@ Inside the container, `clang` (`pi32v2`), `make`, `isd_download`, and `ufw_maker
 ## Project Structure
 
 * [`backups/`](backups/README.md) — Full 2 MB flash dumps of your device (excluded in `.gitignore`)
-* [`shared/t3-bsp/`](shared/t3-bsp/README.md) — Shared hardware abstraction (`ST7789V`, `CST816D`, `SC7A20`, PWM backlight/motor, USB UBOOT hook)
-* [`projects/t3-meter-fw/`](projects/t3-meter-fw/README.md) — Enhanced USB-C power meter firmware (`INA226`, `BMP280`/`ENS220`, ripple FFT, LVGL, BLE/USB) + WebBLE companion app (`projects/t3-meter-fw/webble/`)
+* [`shared/t3-bsp/`](shared/t3-bsp/README.md) — Shared hardware abstraction (`ST7789V`, `CST816D` touch IRQ, `SC7A20`, internal 16 kHz mic ADC, PWM backlight/motor, USB EP0 UBOOT & live-log/crash-dump hooks)
+* [`projects/t3-meter-fw/`](projects/t3-meter-fw/README.md) — Enhanced 9-page USB-C power meter firmware (`LIVE`, `BIG`, `RING`, `SCOPE`, `CURVE`, `CABLE`, `ENV`, `AUDIO`, `SETUP`; full `CST816D` touch + 2-button controls, OEM cal loader, BLE GATT/WebBLE, and USB live debugging) + WebBLE companion app (`projects/t3-meter-fw/webble/`)
 * [`docs/index.html`](docs/index.html) — GitHub Pages project website with feature/test matrix and setup guide
 
 ---

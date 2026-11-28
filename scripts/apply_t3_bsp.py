@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+import re
 import shutil
 import sys
 
@@ -37,6 +38,8 @@ PATCHED_FILES = [
     "Makefile",
     "build/include_dir.txt",
     "build/Makefile.mk",
+    "apps/watch/app_main.c",
+    "apps/watch/include/ui/ui_app_def.h",
     "apps/watch/sdk_used_list.c",
     "apps/watch/board/br35/sdk_config.h",
     "apps/watch/include/app_config.h",
@@ -46,9 +49,11 @@ PATCHED_FILES = [
     "cpu/br35/ui_driver/lcd_drive/lcd_spi/lcd_spi_st7789v_240x240.c",
     "apps/common/device/touch_panel/cst816d/cst816d.c",
     "apps/common/ui/lvgl_v8/lv_conf.h",
+    "apps/common/debug/debug_uart_config.c",
     "apps/common/device/usb/device/descriptor.c",
     "apps/common/device/usb/device/user_setup.c",
     "cpu/br35/tools/download.c",
+    "cpu/br35/sdk_ld.c",
 ]
 
 
@@ -193,6 +198,12 @@ def apply_all(project: str = "bringup") -> None:
     p, txt = load_base("build/Makefile.mk")
     if project == "doom":
         src_list = ["apps/watch/t3_bsp/src/t3_bsp.c"] + doom_c_files
+        txt = re.sub(
+            r"^\t(?:apps/common/ui/lvgl_v8/|cpu/br35/liba/lvgl_v8\.a).*\n",
+            "",
+            txt,
+            flags=re.MULTILINE,
+        )
     elif project == "henner":
         src_list = ["apps/watch/t3_bsp/src/t3_bsp.c"] + henner_c_files
     elif project == "meter":
@@ -220,12 +231,14 @@ def apply_all(project: str = "bringup") -> None:
         ("#define TCFG_ADKEY_ENABLE 1 // AD按键配置", "#define TCFG_ADKEY_ENABLE 0 // AD按键配置"),
         ("#define TCFG_LOWPOWER_LOWPOWER_SEL 2 // 低功耗模式", "#define TCFG_LOWPOWER_LOWPOWER_SEL 0 // USB-powered T3: disable deep sleep"),
         ("#define TCFG_SYS_LVD_EN 1 // 电池电量检测", "#define TCFG_SYS_LVD_EN 0 // USB-powered T3: disable battery LVD"),
+        ("#define TCFG_EXCEPTION_RESET_ENABLE 0 // 异常自动复位", "#define TCFG_EXCEPTION_RESET_ENABLE 1 // 异常自动复位 (T3 USB crash dump)"),
         ("#define CONFIG_JL_UI_ENABLE 1 // 杰理UI", "#define CONFIG_JL_UI_ENABLE 0 // 杰理UI"),
-        ("#define CONFIG_LVGL_UI_ENABLE 0 // LVGL", "#define CONFIG_LVGL_UI_ENABLE 1 // LVGL"),
         ("#define TCFG_LCD_PIN_RESET IO_PORTC_03 // LCD RESET", "#define TCFG_LCD_PIN_RESET IO_PORTC_00 // LCD RESET (T3 PC00)"),
         ("#define TCFG_LCD_PIN_DC IO_PORTA_02 // LCD DC", "#define TCFG_LCD_PIN_DC NO_CONFIG_PORT // T3: PA02 is CST816D RST"),
         ("#define TCFG_LCD_PIN_TE IO_PORTC_00 // LCD TE", "#define TCFG_LCD_PIN_TE NO_CONFIG_PORT // T3: PC00 is LCD RST"),
     ]
+    if project != "doom":
+        repls.append(("#define CONFIG_LVGL_UI_ENABLE 0 // LVGL", "#define CONFIG_LVGL_UI_ENABLE 1 // LVGL"))
     if project in ("doom", "henner"):
         repls.extend([
             ("#define TCFG_APP_BT_EN 1 // 蓝牙模式", "#define TCFG_APP_BT_EN 0 // 蓝牙模式 disabled in t3-doom"),
@@ -293,7 +306,7 @@ def apply_all(project: str = "bringup") -> None:
             "#define TCFG_JL_WALLPAPER_ENABLE                        DISABLE_THIS_MOUDLE",
             "board_ac707n_demo_cfg.h (wallpaper)",
         )
-    if project in ("henner", "meter"):
+    if project in ("doom", "henner", "meter"):
         txt = replace_once(
             txt,
             "#define TCFG_TOUCH_PANEL_ENABLE \t\t\t\t1",
@@ -421,15 +434,59 @@ def apply_all(project: str = "bringup") -> None:
 
     # 10. apps/common/ui/lvgl_v8/lv_conf.h
     p, txt = load_base("apps/common/ui/lvgl_v8/lv_conf.h")
-    txt = replace_once(txt, "#define LV_FONT_MONTSERRAT_14 0", "#define LV_FONT_MONTSERRAT_14 1", "lv_conf.h (14)")
-    txt = replace_once(txt, "#define LV_FONT_MONTSERRAT_20 0", "#define LV_FONT_MONTSERRAT_20 1", "lv_conf.h (20)")
-    txt = replace_once(txt, "#define LV_FONT_MONTSERRAT_28 0", "#define LV_FONT_MONTSERRAT_28 1", "lv_conf.h (28)")
-    txt = replace_once(
-        txt,
-        "#define LV_FONT_DEFAULT &lv_font_montserrat_none",
-        "#define LV_FONT_DEFAULT &lv_font_montserrat_14",
-        "lv_conf.h (default)",
-    )
+    if project != "doom":
+        txt = replace_once(txt, "#define LV_FONT_MONTSERRAT_12 0", "#define LV_FONT_MONTSERRAT_12 1", "lv_conf.h (12)")
+        txt = replace_once(txt, "#define LV_FONT_MONTSERRAT_14 0", "#define LV_FONT_MONTSERRAT_14 1", "lv_conf.h (14)")
+        txt = replace_once(txt, "#define LV_FONT_MONTSERRAT_20 0", "#define LV_FONT_MONTSERRAT_20 1", "lv_conf.h (20)")
+        txt = replace_once(txt, "#define LV_FONT_MONTSERRAT_28 0", "#define LV_FONT_MONTSERRAT_28 1", "lv_conf.h (28)")
+        txt = replace_once(
+            txt,
+            "#define LV_FONT_DEFAULT &lv_font_montserrat_none",
+            "#define LV_FONT_DEFAULT &lv_font_montserrat_14",
+            "lv_conf.h (default)",
+        )
+    write_lf(p, txt)
+
+    # 10b. apps/watch/app_main.c (start LVGL-free Doom directly without LVGL)
+    p, txt = load_base("apps/watch/app_main.c")
+    if project == "doom":
+        txt = replace_once(
+            txt,
+            "#if (defined CONFIG_LVGL_UI_ENABLE && CONFIG_LVGL_UI_ENABLE)\n"
+            "    {\"ui\",                  3 + TASK_PRIO_BASE,     0,   1408,  512  },",
+            "#if (defined CONFIG_LVGL_UI_ENABLE && CONFIG_LVGL_UI_ENABLE) || (defined TCFG_SPI_LCD_ENABLE && TCFG_SPI_LCD_ENABLE)\n"
+            "    {\"ui\",                  10,                   0,   1536,  64   },",
+            "app_main.c (task_info_table ui)",
+        )
+        txt = replace_once(
+            txt,
+            "#if (defined CONFIG_LVGL_UI_ENABLE && CONFIG_LVGL_UI_ENABLE)\n"
+            "    extern const struct ui_devices_cfg ui_cfg_data;\n"
+            "    extern int lvgl_ui_init(void *param);\n"
+            "    lvgl_ui_init((void *)&ui_cfg_data);\n"
+            "#endif",
+            "#if (defined CONFIG_LVGL_UI_ENABLE && CONFIG_LVGL_UI_ENABLE)\n"
+            "    extern const struct ui_devices_cfg ui_cfg_data;\n"
+            "    extern int lvgl_ui_init(void *param);\n"
+            "    lvgl_ui_init((void *)&ui_cfg_data);\n"
+            "#else\n"
+            "    extern const struct ui_devices_cfg ui_cfg_data;\n"
+            "    extern void t3_doom_start(void *param);\n"
+            "    t3_doom_start((void *)&ui_cfg_data);\n"
+            "#endif",
+            "app_main.c (t3_doom_start)",
+        )
+    write_lf(p, txt)
+
+    # 10c. apps/watch/include/ui/ui_app_def.h (keep LCD driver enabled without LVGL/JLUI)
+    p, txt = load_base("apps/watch/include/ui/ui_app_def.h")
+    if project == "doom":
+        txt = replace_once(
+            txt,
+            "#if (CONFIG_JL_UI_ENABLE || CONFIG_LVGL_UI_ENABLE)",
+            "#if (CONFIG_JL_UI_ENABLE || CONFIG_LVGL_UI_ENABLE || TCFG_SPI_LCD_ENABLE)",
+            "ui_app_def.h",
+        )
     write_lf(p, txt)
 
     # 11. apps/common/device/usb/device/descriptor.c
@@ -444,7 +501,7 @@ def apply_all(project: str = "bringup") -> None:
     )
     write_lf(p, txt)
 
-    # 11b. apps/common/device/usb/device/user_setup.c (live touch/sensor USB diag)
+    # 11b. apps/common/device/usb/device/user_setup.c (live touch/sensor/debug USB diag)
     p, txt = load_base("apps/common/device/usb/device/user_setup.c")
     txt = replace_once(
         txt,
@@ -457,8 +514,43 @@ def apply_all(project: str = "bringup") -> None:
         "            ret = 1;\n"
         "            break;\n"
         "        }\n"
+        "        if ((req->wValue >= 0xc0) && (req->wValue <= 0xdf) && (req->wIndex == 0xfe) && (req->wLength == 64)) {\n"
+        "            extern u8 *t3_usb_dbg_chunk_ptr(u8 chunk);\n"
+        "            usb_set_data_payload(usb_device, req, t3_usb_dbg_chunk_ptr((u8)(req->wValue - 0xc0)), 64);\n"
+        "            ret = 1;\n"
+        "            break;\n"
+        "        }\n"
+        "        if ((req->wValue == 0xf9) && (req->wIndex == 0xfe)) {\n"
+        "            extern void t3_usb_dbg_clear(void);\n"
+        "            extern void p33_soft_reset(void);\n"
+        "            t3_usb_dbg_clear();\n"
+        "            usb_set_setup_phase(usb_device, USB_EP0_STAGE_SETUP);\n"
+        "            p33_soft_reset();\n"
+        "            ret = 1;\n"
+        "            break;\n"
+        "        }\n"
         "        if ((req->wValue == 0xfc) && (req->wIndex == 0xfe)) {",
         "user_setup.c",
+    )
+    write_lf(p, txt)
+
+    # 11c. apps/common/debug/debug_uart_config.c (mirror putbyte + RAM-safe excpt_putbyte into persistent USB debug RAM)
+    p, txt = load_base("apps/common/debug/debug_uart_config.c")
+    txt = replace_once(
+        txt,
+        "    if (uart_mode == 0) {\n        __putbyte(a);\n    }",
+        "    extern void t3_usb_dbg_put_log(char a);\n"
+        "    t3_usb_dbg_put_log(a);\n"
+        "    if (uart_mode == 0) {\n"
+        "        __putbyte(a);\n"
+        "    }",
+        "debug_uart_config.c (putbyte)",
+    )
+    txt = replace_once(
+        txt,
+        "#if 0\nvoid excpt_putbyte(char a)\n{\n    uart_mode = 1;\n    __putbyte(a);\n}\n#endif",
+        "AT(.volatile_ram_code)\nvoid excpt_putbyte(char a)\n{\n    extern void t3_usb_dbg_put_excpt(char a);\n    uart_mode = 1;\n    t3_usb_dbg_put_excpt(a);\n}",
+        "debug_uart_config.c (excpt_putbyte)",
     )
     write_lf(p, txt)
 
@@ -498,8 +590,8 @@ def apply_all(project: str = "bringup") -> None:
 
     # 13. apps/watch/sdk_used_list.c (preserve symbols called by precompiled .a libs across LTO)
     p, txt = load_base("apps/watch/sdk_used_list.c")
-    txt = txt.rstrip() + (
-        "\nlcd_get_te_frame_period_us\n"
+    bsp_keep_syms = (
+        "lcd_get_te_frame_period_us\n"
         "lcd_get_te_line_period_us\n"
         "lcd_get_spi_frame_period_us\n"
         "lv_res_fopen\n"
@@ -510,7 +602,19 @@ def apply_all(project: str = "bringup") -> None:
         "get_vbat_value\n"
         "get_vbat_percent\n"
         "get_self_battery_level\n"
+        "excpt_putbyte\n"
     )
+    vfs_keep_syms = (
+        '#include "app_config.h"\n\n'
+        "#if CONFIG_RES_SDFILE_FS_ENABLE\nres_sdfile_vfs_ops\n#endif\n"
+        "#if CONFIG_FATFS_ENABLE\nfat_vfs_ops\n#endif\n"
+        "#if TCFG_VIRFAT_FLASH_ENABLE || TCFG_VIRFAT_INSERT_FLASH_ENABLE\nfat_sdfile_fat_ops\n#endif\n"
+        "#if VFS_ENABLE\nfat_sdfile_fat_ops\nsdfile_resfile_ops\nsdfile_vfs_ops\nex_sdfile_vfs_ops\n#endif\n\n"
+    )
+    if project == "doom":
+        txt = vfs_keep_syms + bsp_keep_syms
+    else:
+        txt = txt.rstrip() + "\n" + bsp_keep_syms
     write_lf(p, txt)
 
     # 14. apps/watch/ble/bt_ble.c (custom T3 meter BLE beacon payload & toggle)
@@ -675,6 +779,23 @@ def apply_all(project: str = "bringup") -> None:
             "ble_rcsp_server.c (t3_ble_gatt_notify)",
         )
         write_lf(p, txt)
+
+    # 18. cpu/br35/sdk_ld.c (reserve 2KB persistent USB debug RAM @ 0x00136600; LVGL/BT-free doom needs >= 0x5800 heap)
+    p, txt = load_base("cpu/br35/sdk_ld.c")
+    txt = replace_once(
+        txt,
+        "RAM0_END \t\t= RAM_LIMIT_H;",
+        "RAM0_END \t\t= RAM_LIMIT_H - 0x800; /* 2KB persistent T3 USB debug RAM @ 0x00136600 */",
+        "sdk_ld.c (reserve T3 USB debug RAM)",
+    )
+    if project == "doom":
+        txt = replace_once(
+            txt,
+            'ASSERT(MALLOC_SIZE  >= 0x8000, "heap space too small !")',
+            'ASSERT(MALLOC_SIZE  >= 0x5800, "heap space too small !")',
+            "sdk_ld.c (doom MALLOC_SIZE >= 0x5800)",
+        )
+    write_lf(p, txt)
 
     print(f"[apply_t3_bsp] Synced BSP -> {BSP_DST} and patched {len(PATCHED_FILES)} SDK files.")
 
